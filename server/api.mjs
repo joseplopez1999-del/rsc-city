@@ -43,7 +43,7 @@ export function failed(res, err) {
 }
 
 function json(res, code, data) {
-  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
 
@@ -126,7 +126,7 @@ export async function handleApi(req, res) {
   if (url.pathname === '/api/state') {
     ensureLoop();
     if (!last) last = withTasks(await collect());
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(last));
     return true;
   }
@@ -134,7 +134,7 @@ export async function handleApi(req, res) {
     const project = url.searchParams.get('project') || '';
     // only projects the city already knows: never arbitrary paths
     const graph = knownProject(project) ? await brainGraph(project) : null;
-    res.writeHead(graph ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.writeHead(graph ? 200 : 404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(graph || { error: 'This project has no RSC brain' }));
     return true;
   }
@@ -234,7 +234,7 @@ export async function handleApi(req, res) {
       if (files.includes(null)) { json(res, 409, { error: 'That file is no longer there' }); return true; }
       const model = MODELS[provider].some((m) => m.id === data.model) ? data.model : '';
       const mode = MODES[provider].some((m) => m.id === data.mode) ? data.mode : '';
-      res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
       // If you close the window the agent keeps working: only the stop button stops it.
       const rid = typeof data.rid === 'string' ? data.rid.slice(0, 64) : '';
       post({ provider, id: data.id, cwd, text: compose(provider, String(data.text || ''), files), files, model, mode, fresh: !!data.fresh || !data.id, fork: !!data.fork, rid, tag: typeof data.tag === 'string' ? data.tag : '' },
@@ -296,7 +296,7 @@ export async function handleApi(req, res) {
   }
   if (url.pathname === '/api/events') {
     ensureLoop();
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     res.write('retry: 2000\n\n');
     if (!last) last = withTasks(await collect());
     res.write(`data: ${JSON.stringify(last)}\n\n`);

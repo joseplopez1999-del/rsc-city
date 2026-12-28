@@ -39,7 +39,16 @@ export function copyOf(where) {
 const CALLS = 40, WRITES = 3, FADE = 0.93; // how far back it looks · a file it writes says more than one it reads · and what it did last, more than before
 const CLEAR = 1.4; // to change copy, the new one has to win clearly: whoever takes a change from one to another does not walk back and forth
 const QUOTED = /(["'`])(\/(?:(?!\1)[^\\\n])+)\1/g, LOOSE = /(?<![\p{L}\p{N}_.:/~-])\/[\p{L}\p{N}_.@+-]+(?:\/[\p{L}\p{N}_.@+()[\]-]+)+/gu;
-const pathsIn = (s) => { const t = String(s || '').slice(0, 4000); return [...[...t.matchAll(QUOTED)].map((m) => m[2]), ...(t.match(LOOSE) || [])].slice(0, 24); };
+// en Windows: «C:\Users\…» o «C:/Users/…», entre comillas o sueltas, y las de Git Bash («/c/Users/…» es «C:/Users/…»)
+const WIN = process.platform === 'win32';
+const WQUOTED = /(["'`])([A-Za-z]:[\\/](?:(?!\1)[^\n])+)\1/g, WLOOSE = /(?<![\p{L}\p{N}_])[A-Za-z]:[\\/][^\s"'`|;&<>*?]+/gu;
+const fromBash = (p) => (WIN ? p.replace(/^\/([a-zA-Z])(?=\/|$)/, (_, d) => d.toUpperCase() + ':') : p);
+const pathsIn = (s) => {
+  const t = String(s || '').slice(0, 4000);
+  const out = [...[...t.matchAll(QUOTED)].map((m) => m[2]), ...(t.match(LOOSE) || [])].map(fromBash);
+  if (WIN) out.push(...[...t.matchAll(WQUOTED)].map((m) => m[2]), ...(t.match(WLOOSE) || []));
+  return out.slice(0, 24);
+};
 const parse = (s) => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : null; } catch { return null; } };
 
 const text = (s) => (typeof s === 'string' ? s : '');
@@ -50,7 +59,7 @@ const PATCH = /\*\*\* (?:Begin Patch|(?:Update|Add|Delete) File:)/;
 const FREE = /content|query|pattern|prompt|instruction|description|summary|replacement|target_?content|commandline/i; // of Antigravity: what it writes or looks for, not where
 
 // what each line of the log touches: [{ paths, cwd, write }]. What is relative starts at the folder of the call
-function touched(e, home) {
+export function touched(e, home) {
   const from = (base, p) => (text(p) ? path.resolve(base || home || '/', p) : base || home || '');
   if (e.type === 'assistant' && Array.isArray(e.message?.content)) {
     return e.message.content.filter((c) => c?.type === 'tool_use').map(({ name, input }) => {

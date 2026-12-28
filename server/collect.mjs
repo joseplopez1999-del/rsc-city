@@ -11,7 +11,8 @@ import { execFile } from 'node:child_process';
 import { isHidden, tagOf, sessionInfo } from './state.mjs';
 import { linesOfCode } from './code.mjs';
 import { brainSummary } from './brain.mjs';
-import { copyOf, workingCopy } from './copies.mjs';
+import { copyOf, workingCopy, touched } from './copies.mjs';
+import { enabled as mineOn, projectOf, label, OTHERS } from './proyectos.mjs';
 import { asksOutside, markWaiting } from './live.mjs';
 import { ANTIGRAVITY_DIR, conversations, summaryOf, kindOf, callsOf, asClaude, asksYou, requestOf, failedStep } from './antigravity.mjs';
 
@@ -101,14 +102,14 @@ export function projectRoot(cwd) {
   const own = copyOf(cwd)?.main; // a working copy, wherever it is, belongs to its repository
   if (own) return keepRoot(cwd, asOpened(cwd, own));
   let root = null;
-  for (let cur = cwd; cur && cur !== '/' && cur !== HOME; cur = path.dirname(cur)) {
+  for (let cur = cwd; cur && cur !== '/' && cur !== HOME && cur !== path.dirname(cur); cur = path.dirname(cur)) { // in Windows the top is «C:\\», not «/»
     if (fs.existsSync(path.join(cur, '.git'))) { root = cur; break; }
   }
   // no repository there any more, or one of another kind (a submodule, the copy of a bare one): the name of the folder says whose it is
   if (!root || !isDir(path.join(root, '.git'))) {
     let p = cwd;
     for (const marker of ['/.worktrees/', '/.claude/worktrees/', '/.git/']) {
-      const i = p.indexOf(marker);
+      const i = p.split(path.sep).join('/').indexOf(marker); // in Windows the folders are split with «\\»
       if (i > 0) p = p.slice(0, i);
     }
     if (!root || p !== cwd) root = p;
@@ -306,7 +307,7 @@ async function scanClaude(now, fileCache) {
       }
       sessions.push({
         id: sessionId, provider: 'claude', cwd, title: s.title, prompt: clip(s.prompt, 120),
-        branch: s.branch, copy: copyFor(sessionId, tail, cwd), model: s.model, rawStatus, activity, said: s.said, pending: s.pending || subagents.length > 0,
+        branch: s.branch, copy: copyFor(sessionId, tail, cwd), entries: tail, model: s.model, rawStatus, activity, said: s.said, pending: s.pending || subagents.length > 0,
         startedAt: cached.firstTs, lastActivity: Math.max(st.mtimeMs, subLast), ownActivity: st.mtimeMs, subagents,
       });
     }
@@ -442,7 +443,7 @@ async function scanCodex(now, fileCache) {
     const title = s.title || cached.title;
     sessions.push({
       id, provider: 'codex', cwd: s.cwd || cached.cwd,
-      title, prompt: title, branch: '', copy: copyFor(id, tail, s.cwd || cached.cwd), model: s.model, rawStatus: s.status, pending: s.pending, asks: s.asks, file,
+      title, prompt: title, branch: '', copy: copyFor(id, tail, s.cwd || cached.cwd), entries: tail, model: s.model, rawStatus: s.status, pending: s.pending, asks: s.asks, file,
       activity: s.activity, said: s.said, startedAt: cached.firstTs, lastActivity: st.mtimeMs, subagents: [],
     });
   }
@@ -541,7 +542,7 @@ async function scanAgy(now, fileCache) {
       return;
     }
     sessions.push({
-      id, provider: 'antigravity', cwd, title: clip(row?.title, 80) || cached.title, prompt: clip(s.prompt, 120), branch: '', copy: copyFor(id, tail, cwd), model: s.model, rawStatus: s.status, pending: s.pending,
+      id, provider: 'antigravity', cwd, title: clip(row?.title, 80) || cached.title, prompt: clip(s.prompt, 120), branch: '', copy: copyFor(id, tail, cwd), entries: tail, model: s.model, rawStatus: s.status, pending: s.pending,
       activity: s.activity, said: s.said, startedAt: cached.firstTs, lastActivity: st.mtimeMs, subagents: [],
     });
   }
@@ -573,6 +574,39 @@ function finalStatus(raw, age, pending) {
   return raw;
 }
 
+// una sesión abierta fuera de los proyectos: el proyecto de lo que lee y escribe (lo último y lo escrito pesan más)
+function byTouch(entries, cwd) {
+  const score = new Map();
+  let k = 0;
+  for (let i = entries.length - 1; i >= 0 && k < 60; i--) {
+    for (const t of touched(entries[i], cwd).reverse()) {
+      for (const f of t.paths) {
+        if (typeof f !== 'string' || !path.isAbsolute(f)) continue;
+        const p = projectOf(f);
+        if (p) { const s = score.get(p) || 0; score.set(p, s + (t.write ? 3 : 1) * 0.95 ** k); }
+      }
+      k++;
+    }
+  }
+  let best = null, n = 0;
+  for (const [p, s] of score) if (s > n) { best = p; n = s; }
+  return best;
+}
+
+// un proyecto con varios repos dentro («GitHub\\2-01 joseplopeztorres.com»): se cuentan todos
+function repos(root) {
+  if (fs.existsSync(path.join(root, '.git'))) return [root];
+  let subs = [];
+  try { subs = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && fs.existsSync(path.join(root, e.name, '.git'))).map((e) => path.join(root, e.name)); } catch { /* not there */ }
+  return subs.length ? subs : [root];
+}
+function codeOf(root) {
+  const parts = repos(root).map((r) => linesOfCode(r));
+  if (parts.length === 1) return parts[0];
+  if (parts.some((c) => c.loc == null)) return { loc: null, tracked: 0, ignored: 0, files: 0 };
+  return parts.reduce((a, c) => ({ loc: a.loc + c.loc, tracked: a.tracked + (c.tracked || 0), ignored: a.ignored + (c.ignored || 0), files: a.files + (c.files || 0) }), { loc: 0, tracked: 0, ignored: 0, files: 0 });
+}
+
 const fileCache = new Map();
 let lastProjects = new Set();
 export const knownProject = (p) => lastProjects.has(p);
@@ -582,7 +616,20 @@ export async function collect() {
   const none = { sessions: [], projectsActivity: [] };
   const [c, x, g] = await Promise.all([scanClaude(now, fileCache), scanCodex(now, fileCache), scanAgy(now, fileCache).catch(() => none)]);
   const projects = new Map();
-  const touch = (cwd) => {
+  const zone = (id, name, root, extra) => {
+    if (!projects.has(id)) projects.set(id, { id, name, path: root, bytes: 0, sessions: 0, lastActivity: 0, agents: [], ...extra });
+    return projects.get(id);
+  };
+  const mine = mineOn();
+  // los proyectos de Josep: la zona es el proyecto de la carpeta; si no lo es de ninguno, el de las rutas que toca; si no, «Sin proyecto»
+  const touch = (cwd, entries) => {
+    if (!mine) return touchRoot(cwd);
+    if (ignoredCwd(cwd) && !(entries && cwd === HOME)) return null; // abierta en la carpeta de usuario: cuenta lo que toca
+    const p = projectOf(cwd) || (entries ? byTouch(entries, cwd) : null);
+    if (p) return zone(p.path, label(p), p.path, { code: p.code, roots: p.roots });
+    return entries ? zone(OTHERS.path, OTHERS.name, OTHERS.path, { code: '', others: true }) : null;
+  };
+  const touchRoot = (cwd) => {
     if (ignoredCwd(cwd)) return null;
     const root = projectRoot(cwd);
     if (!root || ignoredCwd(root)) return null;
@@ -598,28 +645,29 @@ export async function collect() {
   }
   const sessions = [...c.sessions, ...x.sessions, ...g.sessions];
   markWaiting(sessions, now, (s) => finalStatus(s.rawStatus, now - s.lastActivity, s.pending) === 'working');
-  for (const { file, asks, ...s } of sessions) {
+  for (const { file, asks, entries, ...s } of sessions) {
     if (isHidden(s.id)) continue; // deleted, or replaced when the context was cleared
-    const p = touch(s.cwd);
+    const p = touch(s.cwd, entries);
     if (!p) continue;
     const age = now - s.lastActivity;
     p.agents.push({ ...s, branch: s.copy?.branch || s.branch, tag: tagOf(s.id), project: p.id, status: finalStatus(s.rawStatus, age, s.pending), idleMs: age });
   }
-  const list = [...projects.values()].map((p) => {
-    p.commits = commitsLast30d(p.path);
-    const code = linesOfCode(p.path);
+  const list = [...projects.values()].filter((p) => !p.others || p.agents.length).map((p) => {
+    // «Sin proyecto» no tiene código que contar: es el Escritorio entero
+    const code = p.others ? { loc: 0, tracked: 0, ignored: 0, files: 0 } : codeOf(p.path);
+    p.commits = p.others ? 0 : repos(p.path).reduce((n, r) => n + commitsLast30d(r), 0);
     p.loc = code.loc; // null while it is being counted for the first time
     p.locTracked = code.tracked;
     p.locIgnored = code.ignored;
     p.codeFiles = code.files;
-    p.brain = brainSummary(p.path); // null if it is not an RSC project
+    p.brain = p.others ? null : brainSummary(p.path); // null if it is not an RSC project
     p.score = (p.loc || 0) + p.sessions;
     p.agents.sort((a, b) => a.startedAt - b.startedAt);
     delete p.bytes;
     return p;
-  }).sort((a, b) => b.score - a.score || b.sessions - a.sessions);
+  }).sort(mine ? (a, b) => (a.others - b.others) || a.code.localeCompare(b.code) : (a, b) => b.score - a.score || b.sessions - a.sessions);
   // size from 1 to 5 for the list (log scale: 0.5k → 1 · 64k → 4 · 500k → 5). src/hq/layout.js works out the zone
   for (const p of list) p.tier = p.loc ? Math.max(1, Math.min(5, Math.ceil((Math.log2(p.loc / 500) + 1) / 2.4))) : 1;
   lastProjects = new Set(list.map((p) => p.path));
-  return { now, rules: RULES, projects: list.slice(0, 24) };
+  return { now, rules: RULES, projects: mine ? list : list.slice(0, 24) }; // los de Josep, todos
 }

@@ -70,7 +70,7 @@ async function countLines(file) {
 async function measure(root) {
   const [files, tracked] = await Promise.all([
     walkCode(root),
-    run('git', ['-C', root, 'ls-files', '-z']).then((o) => new Set(o ? o.split('\0').filter(Boolean) : [])),
+    run('git', ['-C', root, 'ls-files', '-z']).then((o) => new Set(o ? o.split('\0').filter(Boolean).map((f) => f.split('/').join(path.sep)) : [])), // git dice «a/b», Windows «a\b»
   ]);
   let loc = 0;
   let inGit = 0;
