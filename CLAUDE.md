@@ -10,7 +10,7 @@ El `LICENSE` con el copyright de Eric Risco se queda siempre (lo pide la MIT).
 
 ## Dónde vive
 
-- Código: `C:\Users\Josep\GitHub\8-02 rsc-city`, rama `josep`. `origin` es el repo de Eric Risco (de ahí se traen sus versiones nuevas).
+- Código: `C:\Users\Josep\GitHub\8-02 rsc-city`, rama `josep` (la principal de mi fork). `origin` es mi fork, https://github.com/joseplopez1999-del/rsc-city: GitHub es el original y los cambios se suben con push. `upstream` es el repo de Eric Risco, de donde se traen sus versiones nuevas.
 - En `01 Proyectos` solo hay un acceso directo, `8-02 rsc-city.lnk`.
 
 ## Cómo se arranca
@@ -54,8 +54,9 @@ Si `01 Proyectos` no existe, o se arranca con otra carpeta de registros (`RSC_CI
 ## Traer versiones nuevas del autor
 
 ```
-git fetch origin
-git merge origin/main
+git fetch upstream
+git merge upstream/main
+git push
 ```
 
 Los cambios propios están casi todos en `server/proyectos.mjs` y en pocas líneas de `collect.mjs`, para que los conflictos sean pequeños.
